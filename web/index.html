@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>First Watt</title>
+<style>
+:root { --paper: #f2ead6; --amber: #f0a93a; --red: #f08a6a; --panel: rgba(24, 29, 25, .82); }
+html, body, canvas { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; position: absolute; background: #1d2622; }
+#glcanvas { outline: none; }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--paper); font: 20px system-ui, sans-serif; }
+#hud { position: absolute; inset: 0; pointer-events: none; color: var(--paper); font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
+#hud > * { position: absolute; }
+#hud[hidden], #hud [hidden] { display: none; }
+.panel { background: var(--panel); border-radius: 4px; padding: 12px 16px; }
+#goalbox { top: 20px; left: 20px; width: min(360px, 40vw); }
+#goal { font-weight: 650; font-size: 17px; }
+#hint { margin-top: 4px; opacity: .85; }
+#meter { top: 20px; right: 20px; width: 210px; font-variant-numeric: tabular-nums; }
+#kw { font-size: 34px; font-weight: 650; line-height: 1.1; }
+#need { opacity: .85; }
+.track { height: 6px; margin-top: 8px; background: rgba(242, 234, 214, .18); border-radius: 3px; overflow: hidden; }
+#fill { height: 100%; width: 0; background: var(--paper); }
+#held { margin-top: 8px; color: var(--amber); }
+.met #fill { background: var(--amber); }
+#cross { left: 50%; top: 50%; width: 5px; height: 5px; margin: -3px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+#prompt { left: 50%; top: 58%; transform: translateX(-50%); text-align: center; padding: 8px 14px; white-space: pre; }
+#prompt small { display: block; font-size: 14px; opacity: .85; }
+#raw { left: 20px; bottom: 20px; display: flex; gap: 16px; padding: 8px 14px; font-variant-numeric: tabular-nums; }
+#bar { left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 4px; }
+.slot { width: 80px; height: 60px; box-sizing: border-box; padding: 5px 7px; background: var(--panel); border-radius: 4px; border: 2px solid transparent; font-size: 12px; line-height: 1.2; position: relative; }
+.slot.none { opacity: .5; }
+.slot.held { border-color: var(--amber); }
+.slot b { position: absolute; right: 7px; bottom: 4px; font-size: 15px; }
+.slot i { position: absolute; left: 7px; bottom: 4px; font-style: normal; opacity: .7; }
+#menu { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 440px; }
+#menu h2, #info h2 { margin: 0 0 8px; font-size: 18px; }
+.row { display: flex; gap: 12px; padding: 5px 0; border-top: 1px solid rgba(242, 234, 214, .14); }
+.row > :nth-child(2) { margin-left: auto; text-align: right; }
+.row.short { opacity: .5; }
+#info { right: 20px; top: 170px; width: 330px; font-variant-numeric: tabular-nums; }
+#info .row:last-child { font-weight: 650; }
+#stop { color: var(--red); font-weight: 650; margin-bottom: 8px; }
+#start { inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .5); }
+#start > div { text-align: center; }
+#start h1 { font-size: 30px; margin: 0 0 14px; }
+#start table { margin: 0 auto; text-align: left; border-spacing: 14px 2px; }
+#start td:first-child { font-weight: 650; text-align: right; }
+@media (max-width: 1400px) { #raw { bottom: 84px; } }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div id="hud" hidden>
+  <div id="goalbox" class="panel"><div id="goal"></div><div id="hint"></div></div>
+  <div id="meter" class="panel"><div id="kw"></div><div id="need"></div><div class="track"><div id="fill"></div></div><div id="held"></div></div>
+  <div id="cross"></div>
+  <div id="prompt" class="panel"></div>
+  <div id="raw" class="panel"></div>
+  <div id="bar"></div>
+  <div id="info" class="panel"></div>
+  <div id="menu" class="panel"></div>
+  <div id="start"><div><h1>Click to play</h1><table>
+    <tr><td>W A S D</td><td>walk or drive</td></tr>
+    <tr><td>Mouse</td><td>look, swing the arm</td></tr>
+    <tr><td>Shift / Space</td><td>run / jump</td></tr>
+    <tr><td>E</td><td>use, drive, climb out</td></tr>
+    <tr><td>1 to 9</td><td>pick a part</td></tr>
+    <tr><td>Q</td><td>put it away</td></tr>
+    <tr><td>M</td><td>sound on or off</td></tr>
+    <tr><td>Esc</td><td>free the mouse</td></tr>
+  </table></div></div>
+</div>
+<div id="loading">Loading</div>
+<!-- The library script assigns this without declaring it. -->
+<script>var register_plugin;</script>
+<script src="mq_js_bundle.js"></script>
+<script src="sound.js"></script>
+<script src="hud.js"></script>
+<script>
+const view = new URLSearchParams(location.search).get('view')?.split(',').map(Number) ?? [];
+
+// The page handles mouse lock: a click takes the mouse, Esc gives it back.
+let movedX = 0, movedY = 0;
+const screen3d = document.getElementById('glcanvas');
+screen3d.addEventListener('mousedown', () => {
+  startSound();
+  if (!document.pointerLockElement) screen3d.requestPointerLock()?.catch?.(() => {});
+});
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement) { movedX += e.movementX; movedY += e.movementY; }
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat) toggleMute(); });
+
+const text = (ptr, len) => new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+miniquad_add_plugin({
+  name: 'demo',
+  version: 1,
+  register_plugin(imports) {
+    Object.assign(imports.env, {
+      sapp_set_cursor_grab() {},
+      demo_mouse_locked: () => document.pointerLockElement ? 1 : 0,
+      demo_mouse_x() { const v = movedX; movedX = 0; return v; },
+      demo_mouse_y() { const v = movedY; movedY = 0; return v; },
+      demo_view: i => view[i] ?? NaN,
+      // The next three are only used by tools/playtest.mjs.
+      demo_go(i) { const v = window.demoGo?.[i] ?? NaN; if (i === 3) window.demoGo = undefined; return v; },
+      demo_aim: i => window.demoAim?.[i] ?? NaN,
+      demo_tell(ptr, len) {
+        const t = JSON.parse(text(ptr, len));
+        window.demoEnds = t.ends;
+        window.demoSources = t.sources;
+        window.demoHeights = t.ground;
+      },
+      demo_hud: (ptr, len) => showHud(text(ptr, len)),
+      demo_sound: (ptr, len, level) => playSound(text(ptr, len), level),
+      demo_ready() {
+        document.getElementById('loading').remove();
+        document.getElementById('hud').hidden = view.length > 0;
+        window.demoReady = performance.now();
+      }
+    });
+  }
+});
+load('game.wasm');
+</script>
+</body>
+</html>
