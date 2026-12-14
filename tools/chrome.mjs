@@ -43,6 +43,7 @@ export async function open({ out, seconds, width = 1280, height = 720 }) {
     await rm(profile, { recursive: true, force: true }).catch(() => {});
     process.exit(failed ? 1 : 0);
   }
+  process.on('uncaughtException', e => close(e.stack));
   const limit = setTimeout(() => close(`Stopped: ${seconds} s limit`), seconds * 1000);
   const memory = setInterval(() => {
     try {

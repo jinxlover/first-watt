@@ -1,8 +1,12 @@
-// Plays the demo from start to finish with real key presses and clicks: node tools/playtest.mjs <outDir>
+// Plays the demo from start to finish with real key presses and clicks: node tools/playtest.mjs <outDir> [film]
+// With "film" it also saves short clips and views for the store page.
 // It is moved from place to place and has its view pointed for it; everything else goes through the game's own controls.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { open, pause } from './chrome.mjs';
 
-const game = await open({ out: process.argv[2], seconds: 1500, width: 320, height: 180 });
+const film = process.argv[3] === 'film';
+const game = await open({ out: process.argv[2], seconds: film ? 3000 : 1500, width: 320, height: 180 });
 const began = Date.now();
 const say = line => console.log(`${((Date.now() - began) / 1000).toFixed(0).padStart(4)} s  ${line}`);
 const hud = async () => JSON.parse(await game.value('JSON.stringify(window.demoHud)'));
@@ -40,8 +44,36 @@ async function check(what, ok) {
   await game.picture('failed');
   await game.close(`FAILED: ${what}\n${JSON.stringify(h, null, 1)}`);
 }
+const text = shown => game.value(`document.getElementById('hud').style.opacity = ${shown ? 1 : 0}; 0`);
+// While Chrome draws slowly each frame covers a tenth of a second of play, so a picture a frame plays at 10 a second.
+async function clip(name, count, every = () => {}) {
+  if (!film || existsSync(join(process.argv[2], `-00.png`))) return;
+  await text(false);
+  await game.size(960, 540);
+  await frames(2);
+  for (let k = 0; k < count; k++) {
+    await every(k);
+    await game.picture(`${name}-${String(k).padStart(2, '0')}`);
+    await frames(1);
+  }
+  await text(true);
+  await game.size(320, 180);
+  await frames(2);
+}
+async function view(name, [x, z], [tx, tz, up], size = [1920, 1080]) {
+  if (!film || existsSync(join(process.argv[2], `view-.png`))) return;
+  await go(x, z);
+  await look(tx, tz, up);
+  await text(false);
+  await game.size(...size);
+  await frames(5);
+  await game.picture(`view-${name}`);
+  await text(true);
+  await game.size(320, 180);
+  await frames(2);
+}
 async function picture(name) {
-  await game.size(1280, 720);
+  await game.size(...(film ? [1920, 1080] : [1280, 720]));
   await frames(4);
   await game.picture(name);
   await game.size(320, 180);
@@ -102,6 +134,8 @@ await click();
 await check('a click starts play', (await hud()).playing === '1');
 await frames(5);
 await picture('begin');
+await view('start', [33, 90], [47, 38, 10]);
+await view('sky', [50, 70], [38, 30, 30], [3000, 1520]);
 
 await go(34, 80);
 await frames(3);
@@ -128,6 +162,15 @@ for (let k = 0; k <= 14; k++) {
   await go(...cab);
   await frames(12);
   for (let n = 0; n < 12 && await ground(...p) > level - 0.35 - 0.25 * f; n++) {
+    if (film && k === 7 && n === 0) {
+      await look(...p);
+      await clip('dig', 22, async f => {
+        if (f === 3) await game.mouse('mousePressed', 'left');
+        if (f === 11) { await game.mouse('mouseReleased', 'left'); await look(cab[0] + side[0] * 4, cab[1] + side[1] * 4); }
+        if (f === 17) await game.mouse('mousePressed', 'right');
+      });
+      await game.mouse('mouseReleased', 'right');
+    }
     await arm(...p, 'left', 9);
     if (k === 7 && n === 0) await picture('digging');
     await arm(cab[0] + side[0] * 4, cab[1] + side[1] * 4, 'right', 6);
@@ -194,9 +237,18 @@ await tap('q');
 await frames(60);
 await check('the machine explains itself', (await hud()).info);
 await picture('wheel');
+if (film) {
+  const [x, z] = [best.x, best.z];
+  await view('wheel-a', [x - 9, z + 8], [x - 1, z, 2.5]);
+  await view('wheel-b', [x - 4, z + 11], [x - 2, z - 2, 3.5]);
+  await view('wheel-c', [x + 6, z + 8], [x - 2, z, 2.5]);
+  await go(x - 7, z + 8);
+  await look(x - 1, z, 2.5);
+  await clip('wheel', 24);
+}
 for (let k = 0; k < 100 && Number((await hud()).kw.split('|')[1]) < 10; k++) await frames(20);
 await check('first job done', (await hud()).goal.includes('10 kW'));
-say((await hud()).info.replaceAll('|', '\n        '));
+say((await hud()).info?.replaceAll('|', '\n        '));
 
 await gather(0, 30);
 await gather(1, 32);
@@ -234,6 +286,14 @@ await click();
 await check('pipe connected', await part('Wide pipe') < 5);
 await frames(60);
 await picture('turbine');
+await view('turbine-a', [56, 47], [48, 38, 5]);
+await view('turbine-b', [41, 47], [49, 38, 5]);
+await view('turbine-c', [53, 51], [48, 36, 6]);
+if (film) {
+  await go(55, 47);
+  await look(48, 38, 4.5);
+  await clip('turbine', 18);
+}
 for (let k = 0; k < 100 && (await hud()).done !== '1'; k++) await frames(20);
 say((await hud()).info?.replaceAll('|', '\n        '));
 await check('second job done', (await hud()).done === '1');
@@ -241,4 +301,15 @@ await go(36, 84);
 await look(27, 76, 2);
 await frames(5);
 await picture('finished');
+await view('home-a', [37, 85], [29, 74, 3]);
+await view('home-b', [33, 90], [44, 55, 7]);
+await view('home-c', [22, 88], [46, 50, 7]);
+await view('valley-a', [60, 80], [44, 45, 8]);
+await view('valley-b', [80, 60], [48, 48, 4]);
+await view('valley-c', [44, 31], [40, 72, 1]);
+if (film) {
+  await go(37, 85);
+  await look(29, 74, 2.5);
+  await clip('home', 12);
+}
 await game.close();
